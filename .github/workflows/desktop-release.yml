@@ -1,7 +1,7 @@
 name: Desktop Release
 
 # 三平台安装包自动构建:
-#   - macOS Apple Silicon (arm64)  → macos-15-intel（Intel runner 交叉构建）
+#   - macOS Apple Silicon (arm64)  → macos-15（原生 arm64 构建）
 #   - macOS Intel (x64)            → macos-15-intel（原生构建，避免 node-pty 交叉编译）
 #   - Windows x64                  → windows-2022
 #
@@ -48,7 +48,7 @@ jobs:
         run: |
           case "${{ inputs.target }}" in
             mac-arm64)
-              MATRIX='[{"name":"mac-arm64","runner":"macos-15-intel","bundle-args":"--os mac --arch arm64","target-os":"darwin","target-arch":"arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"}]'
+              MATRIX='[{"name":"mac-arm64","runner":"macos-15","bundle-args":"--os mac --arch arm64","target-os":"darwin","target-arch":"arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"}]'
               ;;
             mac-x64)
               MATRIX='[{"name":"mac-x64","runner":"macos-15-intel","bundle-args":"--os mac --arch x64","target-os":"darwin","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-x64.zip\npackages/desktop/dist/*-mac-x64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-x64"}]'
@@ -57,7 +57,7 @@ jobs:
               MATRIX='[{"name":"win-x64","runner":"windows-2022","bundle-args":"--os win --arch x64","target-os":"win32","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.exe","update-glob":"packages/desktop/dist/latest.yml\npackages/desktop/dist/*.exe.blockmap","manifest-glob":"","manifest-artifact-name":""}]'
               ;;
             all|*)
-              MATRIX='[{"name":"mac-arm64","runner":"macos-15-intel","bundle-args":"--os mac --arch arm64","target-os":"darwin","target-arch":"arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"},{"name":"mac-x64","runner":"macos-15-intel","bundle-args":"--os mac --arch x64","target-os":"darwin","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-x64.zip\npackages/desktop/dist/*-mac-x64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-x64"},{"name":"win-x64","runner":"windows-2022","bundle-args":"--os win --arch x64","target-os":"win32","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.exe","update-glob":"packages/desktop/dist/latest.yml\npackages/desktop/dist/*.exe.blockmap","manifest-glob":"","manifest-artifact-name":""}]'
+              MATRIX='[{"name":"mac-arm64","runner":"macos-15","bundle-args":"--os mac --arch arm64","target-os":"darwin","target-arch":"arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"},{"name":"mac-x64","runner":"macos-15-intel","bundle-args":"--os mac --arch x64","target-os":"darwin","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-x64.zip\npackages/desktop/dist/*-mac-x64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-x64"},{"name":"win-x64","runner":"windows-2022","bundle-args":"--os win --arch x64","target-os":"win32","target-arch":"x64","artifact-glob":"packages/desktop/dist/*.exe","update-glob":"packages/desktop/dist/latest.yml\npackages/desktop/dist/*.exe.blockmap","manifest-glob":"","manifest-artifact-name":""}]'
               ;;
           esac
           {
