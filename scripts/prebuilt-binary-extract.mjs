@@ -39,14 +39,15 @@ export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cw
   mkdirSync(extractDir, { recursive: true });
   if (archiveExt === "zip") {
     if (process.platform === "win32") {
-      runCommand("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        `Expand-Archive -LiteralPath '${archivePath.replaceAll("'", "''")}' -DestinationPath '${extractDir.replaceAll("'", "''")}'`,
-      ]);
+      // GitHub Windows runner 的 PowerShell 7 Archive 模块在当前 .NET 版本上会错误解析
+      // ZipFileExtensions.ExtractToDirectory 重载，导致 Expand-Archive 既不报可恢复错误，
+      // 又不会解出文件。runner 自带的 bsdtar 能稳定处理 zip，且不依赖 PowerShell 模块。
+      const tarCwd = cwd ?? process.cwd();
+      runCommand(
+        "tar.exe",
+        ["-xf", resolveTarArchiveArg(archivePath, tarCwd), "-C", toTarPosixPath(extractDir)],
+        { cwd: tarCwd },
+      );
       return;
     }
 

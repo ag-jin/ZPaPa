@@ -1,10 +1,10 @@
 name: Desktop Release
 
 # 三平台安装包自动构建:
-#   - macOS Apple Silicon (arm64)  → macos-15
+#   - macOS Apple Silicon (arm64)  → macos-14
 #   - macOS Intel (x64)            → macos-15-intel(原生构建,避免交叉编译把宿主架构
 #                                    的 node-pty electron-rebuild 产物带进安装包)
-#   - Windows x64                  → windows-latest
+#   - Windows x64                  → windows-2022
 #
 # 签名形态:不注入 APPLE_SIGNING_IDENTITY / CSC_* 等证书变量,Windows NSIS 不做时间戳签名。
 # mac 由 electron-builder.config.js 统一给出 identity:无证书时用 ad-hoc("-"),
