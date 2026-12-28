@@ -38,48 +38,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Select build target
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          case "${{ inputs.target }}" in
+            mac-arm64)
+              MATRIX='[{"name":"mac-arm64","runner":"macos-15","bundle-args":"--os mac --arch arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"}]'
+              ;;
+            mac-x64)
+              MATRIX='[{"name":"mac-x64","runner":"macos-15-intel","bundle-args":"--os mac --arch x64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-x64.zip\npackages/desktop/dist/*-mac-x64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-x64"}]'
+              ;;
+            win-x64)
+              MATRIX='[{"name":"win-x64","runner":"windows-latest","bundle-args":"--os win --arch x64","artifact-glob":"packages/desktop/dist/*.exe","update-glob":"packages/desktop/dist/latest.yml\npackages/desktop/dist/*.exe.blockmap","manifest-glob":"","manifest-artifact-name":""}]'
+              ;;
+            all|*)
+              MATRIX='[{"name":"mac-arm64","runner":"macos-15","bundle-args":"--os mac --arch arm64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-arm64.zip\npackages/desktop/dist/*-mac-arm64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-arm64"},{"name":"mac-x64","runner":"macos-15-intel","bundle-args":"--os mac --arch x64","artifact-glob":"packages/desktop/dist/*.dmg","update-glob":"packages/desktop/dist/*-mac-x64.zip\npackages/desktop/dist/*-mac-x64.zip.blockmap","manifest-glob":"packages/desktop/dist/latest-mac.yml","manifest-artifact-name":"mac-manifest-x64"},{"name":"win-x64","runner":"windows-latest","bundle-args":"--os win --arch x64","artifact-glob":"packages/desktop/dist/*.exe","update-glob":"packages/desktop/dist/latest.yml\npackages/desktop/dist/*.exe.blockmap","manifest-glob":"","manifest-artifact-name":""}]'
+              ;;
+          esac
+          {
+            echo 'matrix<<EOF'
+            echo "$MATRIX"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.name }}
-    if: inputs.target == 'all' || inputs.target == '' || inputs.target == matrix.name
+    needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: mac-arm64
-            runner: macos-15
-            bundle-args: --os mac --arch arm64
-            artifact-glob: packages/desktop/dist/*.dmg
-            # mac 应用内自动更新需要 zip + 更新清单：electron-updater 的 MacUpdater
-            # 只认 zip（找不到就抛 ERR_UPDATER_ZIP_FILE_NOT_FOUND），dmg 不能用于自动更新。
-            # 清单以 arch 后缀命名上传，供 release job 合并（两个架构都产出同名
-            # latest-mac.yml，直接上传会互相覆盖）。
-            update-glob: |
-              packages/desktop/dist/*-mac-arm64.zip
-              packages/desktop/dist/*-mac-arm64.zip.blockmap
-            manifest-glob: packages/desktop/dist/latest-mac.yml
-            manifest-artifact-name: mac-manifest-arm64
-          - name: mac-x64
-            runner: macos-15-intel
-            bundle-args: --os mac --arch x64
-            artifact-glob: packages/desktop/dist/*.dmg
-            update-glob: |
-              packages/desktop/dist/*-mac-x64.zip
-              packages/desktop/dist/*-mac-x64.zip.blockmap
-            manifest-glob: packages/desktop/dist/latest-mac.yml
-            manifest-artifact-name: mac-manifest-x64
-          - name: win-x64
-            runner: windows-latest
-            bundle-args: --os win --arch x64
-            artifact-glob: packages/desktop/dist/*.exe
-            # 显式置空：mac 的清单上传步骤以 `matrix.manifest-glob != ''` 为条件，
-            # 缺字段时的隐式类型转换不直观，这里写死空串让跳过条件无歧义。
-            manifest-glob: ""
-            # electron-updater 自动更新需要的元数据与差分块,随安装包一起发布
-            update-glob: |
-              packages/desktop/dist/latest.yml
-              packages/desktop/dist/*.exe.blockmap
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+
     env:
       # 正式产品身份(ZCode)与线上后端;不设置会打出 "ZCode Preview ..._TEST" 测试包
       ZCODE_ENV: production
