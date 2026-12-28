@@ -18,6 +18,17 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      target:
+        description: Build target
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - mac-arm64
+          - mac-x64
+          - win-x64
 
 permissions:
   contents: write
@@ -29,6 +40,7 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.name }}
+    if: inputs.target == 'all' || inputs.target == '' || inputs.target == matrix.name
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
