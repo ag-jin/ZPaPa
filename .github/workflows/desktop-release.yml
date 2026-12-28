@@ -1,0 +1,200 @@
+name: Desktop Release
+
+# 三平台安装包自动构建:
+#   - macOS Apple Silicon (arm64)  → macos-15
+#   - macOS Intel (x64)            → macos-15-intel(原生构建,避免交叉编译把宿主架构
+#                                    的 node-pty electron-rebuild 产物带进安装包)
+#   - Windows x64                  → windows-latest
+#
+# 签名形态:不注入 APPLE_SIGNING_IDENTITY / CSC_* 等证书变量,Windows NSIS 不做时间戳签名。
+# mac 由 electron-builder.config.js 统一给出 identity:无证书时用 ad-hoc("-"),
+# 让产物带 designated requirement 从而支持应用内自动更新;有证书时走 Developer ID。
+# 触发方式:
+#   - 推送 v* 标签:构建 3 个安装包并发布 GitHub Release
+#   - workflow_dispatch:只构建并上传 Actions 构建产物,不发布 Release(用于验证流水线)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac-arm64
+            runner: macos-15
+            bundle-args: --os mac --arch arm64
+            artifact-glob: packages/desktop/dist/*.dmg
+            # mac 应用内自动更新需要 zip + 更新清单：electron-updater 的 MacUpdater
+            # 只认 zip（找不到就抛 ERR_UPDATER_ZIP_FILE_NOT_FOUND），dmg 不能用于自动更新。
+            # 清单以 arch 后缀命名上传，供 release job 合并（两个架构都产出同名
+            # latest-mac.yml，直接上传会互相覆盖）。
+            update-glob: |
+              packages/desktop/dist/*-mac-arm64.zip
+              packages/desktop/dist/*-mac-arm64.zip.blockmap
+            manifest-glob: packages/desktop/dist/latest-mac.yml
+            manifest-artifact-name: mac-manifest-arm64
+          - name: mac-x64
+            runner: macos-15-intel
+            bundle-args: --os mac --arch x64
+            artifact-glob: packages/desktop/dist/*.dmg
+            update-glob: |
+              packages/desktop/dist/*-mac-x64.zip
+              packages/desktop/dist/*-mac-x64.zip.blockmap
+            manifest-glob: packages/desktop/dist/latest-mac.yml
+            manifest-artifact-name: mac-manifest-x64
+          - name: win-x64
+            runner: windows-latest
+            bundle-args: --os win --arch x64
+            artifact-glob: packages/desktop/dist/*.exe
+            # 显式置空：mac 的清单上传步骤以 `matrix.manifest-glob != ''` 为条件，
+            # 缺字段时的隐式类型转换不直观，这里写死空串让跳过条件无歧义。
+            manifest-glob: ""
+            # electron-updater 自动更新需要的元数据与差分块,随安装包一起发布
+            update-glob: |
+              packages/desktop/dist/latest.yml
+              packages/desktop/dist/*.exe.blockmap
+    env:
+      # 正式产品身份(ZCode)与线上后端;不设置会打出 "ZCode Preview ..._TEST" 测试包
+      ZCODE_ENV: production
+      # 桌面安装包不依赖 mock-cdn 远端资产(SSH/WSL 远端组件由客户端运行时按需下载),
+      # 跳过 node 二进制下载与远端组件打包,显著缩短 CI
+      ZCODE_SKIP_REMOTE_ASSETS: "1"
+      # 禁用 macOS 签名身份的 keychain 自动发现,避免 CI 机器上恰好存在的证书被意外选中。
+      # 注意:这不影响 mac.identity 的显式取值 —— electron-builder 对 identity === "-"
+      # 走独立分支(macPackager.sign 里的 qualifier === "-"),不经过自动发现,ad-hoc 签名照常执行。
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # 安装包版本号取自根 package.json 而非 tag,两者不一致会导致
+      # "Release v3.14.4 挂着 ZCode-3.14.3-*.dmg" 的错位,构建前直接拦下
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          PKG_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$PKG_VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${PKG_VERSION}"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Bundle desktop installer
+        run: pnpm bundle:desktop -- ${{ matrix.bundle-args }}
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            ${{ matrix.artifact-glob }}
+            ${{ matrix.update-glob }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # mac 的更新清单需要两个架构合并后才能发布，这里先按架构单独留存。
+      # 两个 job 产出的清单同名（latest-mac.yml），不能并进上面的 artifact
+      # （后者在 release job 里 merge-multiple 合并，会再覆盖一次）。
+      - name: Upload mac update manifest
+        if: matrix.manifest-glob != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.manifest-artifact-name }}
+          path: ${{ matrix.manifest-glob }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # 合并 mac 更新清单要用仓库里的 scripts/merge-mac-update-manifests.mjs，
+      # 因此这里必须 checkout（该脚本刻意不依赖任何 npm 包，无需 pnpm install）。
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Download all installers
+        uses: actions/download-artifact@v4
+        with:
+          path: installers
+          pattern: desktop-*
+          merge-multiple: true
+
+      # mac 的两个架构各产出一份同名 latest-mac.yml，必须合并成一份含两条 files[]
+      # 的清单后再发布，否则后上传的会覆盖先上传的，另一个架构永远收不到更新。
+      - name: Download mac update manifests
+        uses: actions/download-artifact@v4
+        with:
+          path: mac-manifests
+          pattern: mac-manifest-*
+
+      - name: Merge mac update manifests
+        run: |
+          set -euo pipefail
+          node scripts/merge-mac-update-manifests.mjs \
+            mac-manifests/mac-manifest-arm64/latest-mac.yml \
+            mac-manifests/mac-manifest-x64/latest-mac.yml \
+            installers/latest-mac.yml
+
+      - name: Create release and upload installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPO="${GITHUB_REPOSITORY}"
+          TAG="${GITHUB_REF_NAME}"
+          # 预览通道：tag 形如 `vX.Y.Z-preview.N` 时发成 GitHub **Pre-release**。两个目缺一不可：
+          #   ① 被排除在 `releases/latest` 之外 —— 这正是「关闭开关的用户不会被误推到预览版」的机制；
+          #   ② 应用内打开预览开关后，electron-updater 按 tag 的 prerelease 标识选中它（标识必须恰为
+          #      `preview`；换 `rc`/`beta` 会同时破坏选择过滤与清单名回退，见预览通道计划第三节）。
+          # **绝不**加 `--latest`（那会把预览顶成正式）。
+          # 另注：根 `package.json` 的版本号必须写成同一个 prerelease 形式，否则上面那道
+          # 「tag 必须等于 package version」的闸门会在构建前直接拦下。
+          case "$TAG" in
+            *-preview.*) PRERELEASE_FLAG="--prerelease" ;;
+            *)           PRERELEASE_FLAG="" ;;
+          esac
+          if gh release view "$TAG" -R "$REPO" --json name > /dev/null 2>&1; then
+            echo "Release $TAG already exists, uploading with --clobber"
+            # 已存在的 Release 也要把标志纠正过来（幂等）：一次手工创建的 Release 会让预览版顶成 `latest`。
+            # 稳定版不动（不传 `--latest`，避免把别人的 latest 抢过来）。
+            if [ -n "$PRERELEASE_FLAG" ]; then
+              gh release edit "$TAG" -R "$REPO" --prerelease
+            fi
+          else
+            # shellcheck disable=SC2086  # 有意做词分割：`--prerelease` 与空标志两种形态
+            gh release create "$TAG" -R "$REPO" --verify-tag --title "$TAG" --generate-notes $PRERELEASE_FLAG
+          fi
+          gh release upload "$TAG" -R "$REPO" installers/* --clobber
